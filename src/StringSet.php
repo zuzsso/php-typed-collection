@@ -69,4 +69,22 @@ class StringSet extends AbstractStringAssociativeCollection
             return false;
         }
     }
+
+    public function difference(self $other): self
+    {
+        $result = new self();
+
+        $diffValues = array_values(
+            array_diff(
+                iterator_to_array($this, false),
+                iterator_to_array($other, false)
+            )
+        );
+
+        foreach ($diffValues as $diffValue) {
+            $result->addStringIdempotent($diffValue);
+        }
+
+        return $result;
+    }
 }
