@@ -59,4 +59,14 @@ class StringSet extends AbstractStringAssociativeCollection
 
         return true;
     }
+
+    public function contains(string $element): bool
+    {
+        try {
+            $this->getByStringKey($element);
+            return true;
+        } catch (ArrayIndexOutOfBoundsException) {
+            return false;
+        }
+    }
 }
