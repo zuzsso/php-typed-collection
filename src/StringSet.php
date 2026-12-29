@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TypedCollection;
 
+use InvalidArgumentException;
 use TypedCollection\Exception\ArrayIndexOutOfBoundsException;
 use TypedCollection\Exception\KeyAlreadyExistsException;
 
@@ -86,5 +87,43 @@ class StringSet extends AbstractStringAssociativeCollection
         }
 
         return $result;
+    }
+
+    private function validateElements(array $elements): void
+    {
+        foreach ($elements as $key => $element) {
+            if (!is_string($element)) {
+                throw new InvalidArgumentException(
+                    sprintf(
+                        'Expected a string at index "%s", got %s.',
+                        $key,
+                        get_debug_type($element)
+                    )
+                );
+            }
+        }
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     *
+     * @param string[]|self $elements
+     *
+     */
+    public function addAll(array | self $elements): void
+    {
+        if ($elements === $this) {
+            return;
+        }
+
+        if (is_array($elements)) {
+            $this->validateElements($elements);
+        }
+
+        foreach ($elements as $element) {
+            if (!$this->contains($element)) {
+                $this->addStringIdempotent($element);
+            }
+        }
     }
 }

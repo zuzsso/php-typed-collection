@@ -4,21 +4,26 @@ declare(strict_types=1);
 
 namespace TypedCollection\Tests;
 
+use ArrayIterator;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use stdClass;
+use Stringable;
 use TypedCollection\StringSet;
+use TypeError;
 
 class StringSetTest extends CustomTestCase
 {
     public function testDoesNotThrowExceptionIfRepeatedElements(): void
     {
-        $sut = $this->createStringSetWith(['a', 'a']);
+        $sut = self::makeSet(['a', 'a']);
 
         $this->assertEquals(1, $sut->count());
     }
 
     public function testCaseSensitivity(): void
     {
-        $sut = $this->createStringSetWith(['a', 'A']);
+        $sut = self::makeSet(['a', 'A']);
 
         $this->assertEquals(2, $sut->count());
     }
@@ -105,8 +110,8 @@ class StringSetTest extends CustomTestCase
     #[DataProvider('setEqualityDataProvider')]
     public function testSetEquality(array $set1, array $set2, bool $expected): void
     {
-        $sut = $this->createStringSetWith($set1);
-        $anotherSet = $this->createStringSetWith($set2);
+        $sut = self::makeSet($set1);
+        $anotherSet = self::makeSet($set2);
 
         // Compares the first set with the second set
         $actual = $sut->sameAs($anotherSet);
@@ -119,16 +124,16 @@ class StringSetTest extends CustomTestCase
 
     public function testEqualityIsReflexive(): void
     {
-        $sut = $this->createStringSetWith(['a', 'b', 'c']);
+        $sut = self::makeSet(['a', 'b', 'c']);
 
         self::assertTrue($sut->sameAs($sut));
     }
 
     public function testEqualityIsTransitive(): void
     {
-        $a = $this->createStringSetWith(['a', 'b', 'c']);
-        $b = $this->createStringSetWith(['b', 'c', 'a']);
-        $c = $this->createStringSetWith(['c', 'a', 'b']);
+        $a = self::makeSet(['a', 'b', 'c']);
+        $b = self::makeSet(['b', 'c', 'a']);
+        $c = self::makeSet(['c', 'a', 'b']);
 
         self::assertTrue($a->sameAs($b));
         self::assertTrue($b->sameAs($c));
@@ -137,7 +142,7 @@ class StringSetTest extends CustomTestCase
 
     public function testSubtractingTheSameInstanceLeavesItIntact(): void
     {
-        $a = $this->createStringSetWith(['a', 'b', 'c']);
+        $a = self::makeSet(['a', 'b', 'c']);
 
         $result = $a->difference($a);
 
@@ -148,12 +153,12 @@ class StringSetTest extends CustomTestCase
 
     public function testRepeatedCallsAndChainedDifferences(): void
     {
-        $a = $this->createStringSetWith(['a', 'b', 'c', 'd']);
-        $b = $this->createStringSetWith(['b', 'd']);
+        $a = self::makeSet(['a', 'b', 'c', 'd']);
+        $b = self::makeSet(['b', 'd']);
         $first = $a->difference($b);
         $second = $a->difference($b);
         $again = $first->difference($b);
-        $remaining = $first->difference($this->createStringSetWith(['a']));
+        $remaining = $first->difference(self::makeSet(['a']));
 
         self::assertMembers(['a', 'c'], $first, 'Intermediate result changed');
         self::assertMembers(['a', 'c'], $second, 'Repeated call differs');
@@ -163,8 +168,8 @@ class StringSetTest extends CustomTestCase
 
     public function testDifferenceUsesAllMembersRegardlessOfIteratorPosition(): void
     {
-        $a = $this->createStringSetWith(['a', 'b', 'c']);
-        $b = $this->createStringSetWith(['b', 'd']);
+        $a = self::makeSet(['a', 'b', 'c']);
+        $b = self::makeSet(['b', 'd']);
 
         /** @noinspection PhpDeprecationInspection */
         $a->rewind();
@@ -325,8 +330,8 @@ class StringSetTest extends CustomTestCase
     #[DataProvider('differenceCases')]
     public function testDifference(array $left, array $right, array $expected): void
     {
-        $a = $this->createStringSetWith($left);
-        $b = $this->createStringSetWith($right);
+        $a = self::makeSet($left);
+        $b = self::makeSet($right);
 
         $result = $a->difference($b);
 
@@ -337,10 +342,166 @@ class StringSetTest extends CustomTestCase
         self::assertMembers($right, $b, 'Right operand changed');
     }
 
+
+    public function testRepeatedValuesWithinOneBatchDoNotPreventLaterAdditions(): void
+    {
+        $target = self::makeSet(['a']);
+        $target->addAll(['a', 'a', 'b', 'b', 'a', 'c', 'c']);
+        self::assertMembers(['a', 'b', 'c'], $target);
+    }
+
+    public function testOnlyArrayValuesAreAdded(): void
+    {
+        $target = self::makeSet([]);
+        $target->addAll(['first' => 'a', 17 => 'b', -2 => 'a', 'last' => 'c']);
+        self::assertMembers(['a', 'b', 'c'], $target);
+    }
+
+    public function testAddingSelfIsANoOp(): void
+    {
+        $target = self::makeSet(['a', 'b']);
+        $target->addAll($target);
+        self::assertMembers(['a', 'b'], $target);
+    }
+
+    public function testPartlyIteratedSourceAndTarget(): void
+    {
+        $target = self::makeSet(['a', 'b']);
+        $source = self::makeSet(['c', 'd']);
+        foreach ([$target, $source] as $set) {
+            /** @noinspection PhpDeprecationInspection */
+            $set->rewind();
+            /** @noinspection PhpDeprecationInspection */
+            $set->next();
+        }
+
+        $target->addAll($source);
+        self::assertMembers(['a', 'b', 'c', 'd'], $target);
+        self::assertMembers(['c', 'd'], $source);
+    }
+
+    public function testSubsequentChangesAreIndependent(): void
+    {
+        $target = self::makeSet([]);
+        $source = self::makeSet(['a']);
+        $target->addAll($source);
+        $source->addAll(['b']);
+        $target->addAll(['c']);
+
+        self::assertMembers(['a', 'c'], $target);
+        self::assertMembers(['a', 'b'], $source);
+    }
+
+    public static function invalidSources(): iterable
+    {
+        yield 'single string' => ['abc'];
+        yield 'null' => [null];
+        yield 'integer' => [42];
+        yield 'unrelated iterable' => [new ArrayIterator(['a', 'b'])];
+    }
+
+    #[DataProvider('invalidSources')]
+    public function testRejectsUnsupportedSourceTypes(mixed $source): void
+    {
+        $target = self::makeSet([]);
+        $this->expectException(TypeError::class);
+        $target->addAll($source);
+    }
+
+    public static function invalidBatches(): iterable
+    {
+        yield 'integer first' => [[1, 'a']];
+        yield 'zero even when string zero exists' => [['a', 0, 'b']];
+        yield 'float last' => [['a', 'b', 1.5]];
+        yield 'true' => [['a', true]];
+        yield 'false' => [['a', false]];
+        yield 'null' => [['a', null]];
+        yield 'nested array' => [['a', ['b']]];
+        yield 'object under string key' => [['a', 'bad' => new stdClass()]];
+        yield 'after duplicates' => [['0', 'a', 'a', null]];
+        yield 'stringable object' => [
+            [
+                'a', new class implements Stringable {
+                public function __toString(): string
+                {
+                    return 'b';
+                }
+            }
+            ]
+        ];
+    }
+
+    #[DataProvider('invalidBatches')]
+    public function testInvalidBatchLeavesTargetUnchanged(array $batch): void
+    {
+        $target = self::makeSet(['0', 'original']);
+        $this->expectException(InvalidArgumentException::class);
+
+        try {
+            $target->addAll($batch);
+        } finally {
+            self::assertMembers(['0', 'original'], $target);
+        }
+    }
+
+    // Each input list here is already unique so it can also seed a StringSet.
+    public static function unions(): iterable
+    {
+        yield 'both empty' => [[], [], []];
+        yield 'empty target' => [[], ['a', 'b'], ['a', 'b']];
+        yield 'empty source' => [['a', 'b'], [], ['a', 'b']];
+        yield 'same singleton' => [['a'], ['a'], ['a']];
+        yield 'disjoint' => [['a', 'b'], ['c', 'd'], ['a', 'b', 'c', 'd']];
+        yield 'partial overlap' => [['a', 'b'], ['b', 'c'], ['a', 'b', 'c']];
+        yield 'source subset' => [['a', 'b', 'c'], ['b'], ['a', 'b', 'c']];
+        yield 'source superset' => [['b'], ['a', 'b', 'c'], ['a', 'b', 'c']];
+        yield 'same members reversed' => [['a', 'b'], ['b', 'a'], ['a', 'b']];
+        yield 'case and prefixes' => [
+            ['ch_1'], ['CH_1', 'ch_10', 'ch_1'], ['ch_1', 'CH_1', 'ch_10'],
+        ];
+        yield 'falsey strings' => [['a'], ['', '0'], ['a', '', '0']];
+        yield 'whitespace' => [['a'], [' a', 'a ', ' '], ['a', ' a', 'a ', ' ']];
+        yield 'numeric strings' => [
+            ['1'], ['01', '1.0', '1e0', '1'], ['1', '01', '1.0', '1e0'],
+        ];
+        yield 'loosely equal strings' => [['0e123'], ['0e456'], ['0e123', '0e456']];
+        yield 'unicode' => [['£'], ['£', '東京', '😀'], ['£', '東京', '😀']];
+        yield 'binary strings' => [['a'], ["a\0", "a\0b"], ['a', "a\0", "a\0b"]];
+    }
+
+    #[DataProvider('unions')]
+    public function testAddAllFromArray(array $initial, array $incoming, array $expected): void
+    {
+        $target = self::makeSet($initial);
+        $original = $incoming;
+
+        $target->addAll($incoming);
+        self::assertMembers($expected, $target);
+
+        $target->addAll($incoming);
+        self::assertMembers($expected, $target);
+        self::assertSame($original, $incoming);
+    }
+
+    #[DataProvider('unions')]
+    public function testAddAllFromSet(array $initial, array $incoming, array $expected): void
+    {
+        $target = self::makeSet($initial);
+        $source = self::makeSet($incoming);
+
+        $target->addAll($source);
+        self::assertMembers($expected, $target);
+        self::assertMembers($incoming, $source);
+
+        $target->addAll($source);
+        self::assertMembers($expected, $target);
+        self::assertMembers($incoming, $source);
+    }
+
     /**
      * @param string[] $values
      */
-    private function createStringSetWith(array $values): StringSet
+    private static function makeSet(array $values): StringSet
     {
         $result = new StringSet();
 
@@ -351,13 +512,18 @@ class StringSetTest extends CustomTestCase
         return $result;
     }
 
-    private static function assertMembers(array $expected, StringSet $actual, string $message): void
+    private static function assertMembers(array $expected, StringSet $actual, ?string $message = null): void
     {
         $values = iterator_to_array($actual, false);
         sort($expected, SORT_STRING);
         sort($values, SORT_STRING);
 
-        self::assertSame($expected, $values, $message);
-        self::assertCount(count($expected), $actual, $message);
+        if ($message === null) {
+            self::assertSame($expected, $values);
+            self::assertCount(count($expected), $actual);
+        } else {
+            self::assertSame($expected, $values, $message);
+            self::assertCount(count($expected), $actual, $message);
+        }
     }
 }
